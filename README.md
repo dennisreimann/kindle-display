@@ -39,6 +39,7 @@ The server updates this screenshot in regular intervals and the Kindle also upda
 
 Optional:
 
+- A SOCKS5 proxy (e.g. Tor) — set `DISPLAY_SOCKS_PROXY` in `.env` to route all external API calls through it; set `DISPLAY_FORCE_TOR=true` to fail updates rather than connect directly when the proxy is not configured
 - A local Mempool instance — set `MEMPOOL_BASE_URL` to use it instead of the public mempool.space for the block height, fees, mempool blocks, Lightning statistics, and exchange rates
 
 ### Installation
