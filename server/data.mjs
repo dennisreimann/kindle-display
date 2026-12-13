@@ -22,7 +22,9 @@ const {
 
 // SOCKS5 proxy (e.g. Tor) for external requests: when set, every non-local
 // request goes through it — a failure never falls back to a direct
-// connection. DISPLAY_FORCE_TOR fails closed when it is not configured.
+// connection. DISPLAY_FORCE_TOR=true additionally requires the proxy for
+// public requests: without it, public requests are skipped (fields stay
+// empty) while local services keep updating.
 let proxy
 if (DISPLAY_SOCKS_PROXY) {
   proxy = parseSocksProxy(DISPLAY_SOCKS_PROXY)
@@ -31,9 +33,9 @@ if (DISPLAY_SOCKS_PROXY) {
     process.exit(1)
   }
 }
-if (DISPLAY_FORCE_TOR === 'true' && !proxy) {
-  console.error('Tor is required, but DISPLAY_SOCKS_PROXY is not set.')
-  process.exit(1)
+const skipPublic = DISPLAY_FORCE_TOR === 'true' && !proxy
+if (skipPublic) {
+  console.error('Tor is required, but DISPLAY_SOCKS_PROXY is not set - skipping public requests.')
 }
 const isRandomTheme = DISPLAY_THEME === 'random'
 const theme = getTheme(DISPLAY_THEME)
@@ -67,8 +69,10 @@ const insecure = isLocalUrl(mempoolBase)
 const MAX_BYTES = 5 * 1024 * 1024 // safety cap on response size
 const TIMEOUT_MS = 15000
 
-const get = (url, insecure = false) =>
-  new Promise((resolve) => {
+const get = (url, insecure = false) => {
+  // DISPLAY_FORCE_TOR without a proxy: public requests never leave the box
+  if (skipPublic && !isLocalUrl(url)) return Promise.resolve(null)
+  return new Promise((resolve) => {
     const mod = url.startsWith('https:') ? httpsRequest : httpRequest
     const options = { rejectUnauthorized: !insecure }
     if (proxy && !isLocalUrl(url)) {
@@ -114,6 +118,7 @@ const get = (url, insecure = false) =>
     req.on('error', () => resolve(null))
     req.end()
   })
+}
 const mempool = (path) => get(`${mempoolBase}/api/v1/${path}`, insecure)
 
 const now = new Date()

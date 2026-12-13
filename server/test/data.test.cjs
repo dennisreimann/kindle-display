@@ -150,12 +150,42 @@ const runData = async (serverDir, env = {}) => {
 
 const readJson = (serverDir) => JSON.parse(readFileSync(join(serverDir, 'data', 'data.json'), 'utf8'))
 
-test('exits without requests when Tor is required but no proxy is set', async () => {
+test('skips public requests when Tor is required but no proxy is set', async () => {
+  const mempool = await startFakeMempool()
   const serverDir = makeServerDir()
-  const run = await runData(serverDir, { DISPLAY_FORCE_TOR: 'true' })
-  assert.equal(run.status, 1)
-  assert.ok(run.stderr.includes('Tor is required'), `stderr: ${run.stderr}`)
-  assert.deepEqual(readJson(serverDir), { sentinel: true })
+  try {
+    // local Mempool keeps updating; the public quote is skipped, not sent
+    // directly
+    const run = await runData(serverDir, {
+      MEMPOOL_BASE_URL: `http://127.0.0.1:${mempool.port}`,
+      DISPLAY_FORCE_TOR: 'true',
+    })
+    assert.equal(run.status, 0)
+    assert.ok(run.stderr.includes('skipping public requests'), `stderr: ${run.stderr}`)
+    const data = readJson(serverDir)
+    assert.equal(data.block.height, 875001)
+    assert.equal(data.quote, null)
+  } finally {
+    await mempool.close()
+  }
+})
+
+test('skipping public requests yields null fields for external targets', async () => {
+  const mempool = await startFakeMempool()
+  const serverDir = makeServerDir()
+  try {
+    // mempool.test is external-classified: with the proxy missing and Tor
+    // required, its requests are skipped instead of going out directly
+    const run = await runData(serverDir, {
+      MEMPOOL_BASE_URL: `http://mempool.test:${mempool.port}`,
+      DISPLAY_FORCE_TOR: 'true',
+    })
+    assert.equal(run.status, 0)
+    assert.equal(mempool.hits.length, 0)
+    assert.equal(readJson(serverDir).block, null)
+  } finally {
+    await mempool.close()
+  }
 })
 
 test('routes external requests through the SOCKS proxy', async () => {
