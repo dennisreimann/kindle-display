@@ -6,12 +6,35 @@ import { fileURLToPath } from 'url'
 import { request as httpsRequest } from 'https'
 import { request as httpRequest } from 'http'
 import { getTheme, writeJSON } from './helpers.mjs'
+import { parseSocksProxy, socksTunnel } from './socks.mjs'
 
 const dir = dirname(fileURLToPath(import.meta.url))
 dotenv.config({ path: join(dir, '.env'), quiet: true })
 
-const { MEMPOOL_BASE_URL, DISPLAY_THEME, DISPLAY_RATE1, DISPLAY_RATE2 } =
-  process.env
+const {
+  MEMPOOL_BASE_URL,
+  DISPLAY_THEME,
+  DISPLAY_RATE1,
+  DISPLAY_RATE2,
+  DISPLAY_SOCKS_PROXY,
+  DISPLAY_FORCE_TOR,
+} = process.env
+
+// SOCKS5 proxy (e.g. Tor) for external requests: when set, every non-local
+// request goes through it — a failure never falls back to a direct
+// connection. DISPLAY_FORCE_TOR fails closed when it is not configured.
+let proxy
+if (DISPLAY_SOCKS_PROXY) {
+  proxy = parseSocksProxy(DISPLAY_SOCKS_PROXY)
+  if (!proxy) {
+    console.error('Invalid DISPLAY_SOCKS_PROXY: expected host:port.')
+    process.exit(1)
+  }
+}
+if (DISPLAY_FORCE_TOR === 'true' && !proxy) {
+  console.error('Tor is required, but DISPLAY_SOCKS_PROXY is not set.')
+  process.exit(1)
+}
 const isRandomTheme = DISPLAY_THEME === 'random'
 const theme = getTheme(DISPLAY_THEME)
 
@@ -47,7 +70,23 @@ const TIMEOUT_MS = 15000
 const get = (url, insecure = false) =>
   new Promise((resolve) => {
     const mod = url.startsWith('https:') ? httpsRequest : httpRequest
-    const req = mod(url, { rejectUnauthorized: !insecure }, (res) => {
+    const options = { rejectUnauthorized: !insecure }
+    if (proxy && !isLocalUrl(url)) {
+      // route through the proxy; createConnection must not return anything
+      // (a truthy return value would be used as the socket itself)
+      const target = new URL(url)
+      options.createConnection = (opts, cb) => {
+        socksTunnel({
+          proxy,
+          host: target.hostname.replace(/^\[(.*)\]$/, '$1'),
+          port: Number(target.port) || (url.startsWith('https:') ? 443 : 80),
+          tls: url.startsWith('https:'),
+          insecure,
+          timeoutMs: TIMEOUT_MS,
+        }).then((socket) => cb(null, socket), cb)
+      }
+    }
+    const req = mod(url, options, (res) => {
       const chunks = []
       let size = 0
       res.on('data', (chunk) => {
